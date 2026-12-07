@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>متابعة الإكسبايرات</title>
+<script src="https://unpkg.com/html5-qrcode"></script>
+<style>
+  *{box-sizing:border-box}
+  body{font-family:Tahoma,Arial,sans-serif;background:#f3f4f6;margin:0;padding:12px;color:#222}
+  h1{text-align:center;font-size:20px;margin:8px 0 14px}
+  .card{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px;box-shadow:0 1px 4px #0002}
+  label{font-size:13px;font-weight:bold;display:block;margin:8px 0 4px}
+  input{width:100%;padding:10px;font-size:16px;border:1px solid #bbb;border-radius:6px}
+  .row{display:flex;gap:6px}
+  button{padding:10px 14px;font-size:15px;border:0;border-radius:6px;cursor:pointer;color:#fff;background:#2563eb}
+  button.green{background:#16a34a;width:100%;margin-top:12px;font-size:17px}
+  button.gray{background:#6b7280}
+  button.red{background:#dc2626;padding:6px 10px;font-size:13px}
+  #reader{width:100%;margin-top:8px}
+  table{width:100%;border-collapse:collapse;background:#fff;font-size:14px}
+  th,td{border:1px solid #ddd;padding:8px;text-align:center}
+  th{background:#1f2937;color:#fff;position:sticky;top:0}
+  tr.expired td{background:#fecaca}
+  tr.soon td{background:#fed7aa}
+  tr.ok td{background:#dcfce7}
+  small{display:block;font-size:11px;color:#444}
+  .tools{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .tools input,.tools select{flex:1;min-width:130px;padding:9px;font-size:15px}
+  .wrap{overflow-x:auto}
+  .stats{font-size:13px;margin-top:6px}
+</style>
+</head>
+<body>
+<h1>📦 متابعة تواريخ الانتهاء</h1>
+
+<div class="card">
+  <label>باركود المادة</label>
+  <div class="row">
+    <input id="barcode" inputmode="numeric" placeholder="امسح أو اكتب الباركود">
+    <button id="camBtn" type="button">📷 كاميرا</button>
+  </div>
+  <div id="reader"></div>
+
+  <label>اسم المادة</label>
+  <input id="name" placeholder="اسم المادة">
+
+  <label>تاريخ الإكسباير</label>
+  <input id="exp" type="date">
+
+  <button class="green" id="addBtn">➕ إضافة</button>
+</div>
+
+<div class="card">
+  <div class="tools">
+    <input id="search" placeholder="🔍 بحث بالاسم أو الباركود">
+    <select id="filter">
+      <option value="all">الكل</option>
+      <option value="expired">منتهي</option>
+      <option value="soon">قريب الانتهاء (30 يوم)</option>
+      <option value="ok">سليم</option>
+    </select>
+    <button class="gray" id="csvBtn">⬇️ تصدير Excel</button>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="wrap">
+    <table>
+      <thead>
+        <tr><th>التسلسل</th><th>باركود المادة</th><th>اسم المادة</th><th>تاريخ الإكسباير</th><th>حذف</th></tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const SOON_DAYS = 30; // عدد الأيام لاعتبار المنتج "قريب الانتهاء"
+let items = JSON.parse(localStorage.getItem("expiryItems") || "[]");
+let scanner = null, scanning = false;
+
+const $ = id => document.getElementById(id);
+const save = () => localStorage.setItem("expiryItems", JSON.stringify(items));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function daysLeft(dateStr){
+  const today = new Date(); today.setHours(0,0,0,0);
+  const d = new Date(dateStr + "T00:00:00");
+  return Math.round((d - today) / 86400000);
+}
+function status(dateStr){
+  const n = daysLeft(dateStr);
+  return n < 0 ? "expired" : n <= SOON_DAYS ? "soon" : "ok";
+}
+
+function render(){
+  const q = $("search").value.trim().toLowerCase();
+  const f = $("filter").value;
+  const list = items
+    .filter(i => (i.name.toLowerCase().includes(q) || i.barcode.includes(q)) && (f === "all" || status(i.exp) === f))
+    .sort((a,b) => a.exp.localeCompare(b.exp));
+
+  $("tbody").innerHTML = list.map((i,idx) => {
+    const n = daysLeft(i.exp);
+    const txt = n < 0 ? `منتهي منذ ${-n} يوم` : n === 0 ? "ينتهي اليوم" : `باقي ${n} يوم`;
+    return `<tr class="${status(i.exp)}">
+      <td>${idx+1}</td>
+      <td>${esc(i.barcode)}</td>
+      <td>${esc(i.name)}</td>
+      <td>${i.exp}<small>${txt}</small></td>
+      <td><button class="red" onclick="del(${i.id})">🗑</button></td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5">لا توجد بيانات</td></tr>`;
+
+  const c = {expired:0, soon:0, ok:0};
+  items.forEach(i => c[status(i.exp)]++);
+  $("stats").innerHTML = `🔴 منتهي: <b>${c.expired}</b> &nbsp; 🟠 قريب: <b>${c.soon}</b> &nbsp; 🟢 سليم: <b>${c.ok}</b> &nbsp; | الإجمالي: <b>${items.length}</b>`;
+}
+
+function del(id){
+  if(confirm("هل تريد حذف هذه المادة؟")){
+    items = items.filter(i => i.id !== id);
+    save(); render();
+  }
+}
+
+// تعبئة الاسم تلقائياً إذا كان الباركود مسجلاً سابقاً
+function lookupName(){
+  const b = $("barcode").value.trim();
+  if(!b) return;
+  const found = items.find(i => i.barcode === b);
+  if(found && !$("name").value) $("name").value = found.name;
+}
+$("barcode").addEventListener("change", lookupName);
+$("barcode").addEventListener("keydown", e => {   // جهاز الباركود يضغط Enter تلقائياً
+  if(e.key === "Enter"){ e.preventDefault(); lookupName(); ($("name").value ? $("exp") : $("name")).focus(); }
+});
+
+$("addBtn").onclick = () => {
+  const barcode = $("barcode").value.trim();
+  const name = $("name").value.trim();
+  const exp = $("exp").value;
+  if(!barcode || !name || !exp){ alert("الرجاء تعبئة جميع الحقول"); return; }
+  items.push({id: Date.now(), barcode, name, exp});
+  save(); render();
+  $("barcode").value = ""; $("name").value = ""; $("exp").value = "";
+  $("barcode").focus();
+};
+
+// الكاميرا
+async function stopScan(){
+  if(scanner && scanning){ try{ await scanner.stop(); }catch(e){} }
+  scanning = false;
+  $("camBtn").textContent = "📷 كاميرا";
+  $("reader").innerHTML = "";
+}
+$("camBtn").onclick = async () => {
+  if(scanning){ stopScan(); return; }
+  try{
+    scanner = new Html5Qrcode("reader", {
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.UPC_A,  Html5QrcodeSupportedFormats.UPC_E,
+        Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.ITF, Html5QrcodeSupportedFormats.QR_CODE
+      ],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+    });
+    await scanner.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 260, height: 130 } },
+      async code => {
+        $("barcode").value = code;
+        if(navigator.vibrate) navigator.vibrate(150);
+        await stopScan();
+        lookupName();
+        ($("name").value ? $("exp") : $("name")).focus();
+      }
+    );
+    scanning = true;
+    $("camBtn").textContent = "⏹ إيقاف";
+  }catch(err){
+    alert("تعذر تشغيل الكاميرا. تأكد من السماح للكاميرا، وأن الصفحة مفتوحة عبر https");
+  }
+};
+
+// تصدير CSV يفتح في Excel
+$("csvBtn").onclick = () => {
+  const rows = [["التسلسل","الباركود","اسم المادة","تاريخ الإكسباير"]];
+  [...items].sort((a,b)=>a.exp.localeCompare(b.exp))
+    .forEach((i,idx) => rows.push([idx+1, i.barcode, i.name, i.exp]));
+  const csv = "\uFEFF" + rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv;charset=utf-8"}));
+  a.download = "expiry_" + new Date().toISOString().slice(0,10) + ".csv";
+  a.click();
+};
+
+$("search").oninput = render;
+$("filter").onchange = render;
+render();
+</script>
+</body>
+</html>
